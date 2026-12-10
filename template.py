@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
+import os
 import sys
 class Day:
-  def __init__(self, file):
+  def __init__(self, contents):
     self.data = {}
-    for line in open(file).readlines():
+    if os.path.exists(contents):
+      contents = open(contents).readlines()
+    for line in contents:
       line = line.strip()
       parts = line.split()
 

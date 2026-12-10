@@ -19,11 +19,6 @@ if [[ "$DAY" -gt 25 ]] 2>/dev/null; then
   exit 1
 fi
 
-if [[ -z "${COOKIE:-}" ]]; then
-  echo "error: \$COOKIE not set (your AoC session cookie)" >&2
-  exit 1
-fi
-
 DAY_PADDED=$(printf "%02d" "$DAY")
 DST="$YEAR/day$DAY_PADDED-js"
 
@@ -37,6 +32,62 @@ if [[ ! -f "template.js" ]]; then
   exit 1
 fi
 
+prompt_cookie() {
+  local new
+  if ! { : < /dev/tty; } 2>/dev/null; then
+    echo "error: no terminal to prompt for a new cookie" >&2
+    exit 1
+  fi
+  echo "paste your AoC session cookie (browser devtools -> Cookies -> 'session'), empty to abort:" >&2
+  read -rs new < /dev/tty
+  echo >&2
+  new="${new#session=}"
+  if [[ -z "$new" ]]; then
+    echo "aborted" >&2
+    exit 1
+  fi
+  COOKIE="$new"
+  COOKIE_CHANGED=1
+}
+
+COOKIE="${COOKIE:-}"
+COOKIE="${COOKIE#session=}"
+COOKIE_CHANGED=0
+if [[ -z "$COOKIE" ]]; then
+  echo "\$COOKIE not set." >&2
+  prompt_cookie
+fi
+
+INPUT_URL="https://adventofcode.com/$YEAR/day/$DAY/input"
+TMP_INPUT=$(mktemp)
+trap 'rm -f "$TMP_INPUT"' EXIT
+
+while true; do
+  echo "fetching $INPUT_URL ..."
+  HTTP_CODE=$(curl -s \
+    --cookie "session=$COOKIE" \
+    --user-agent "github.com/danschaffer/aoc by dan" \
+    -o "$TMP_INPUT" -w "%{http_code}" \
+    "$INPUT_URL") || HTTP_CODE="000"
+
+  if [[ "$HTTP_CODE" == "200" ]] && [[ -s "$TMP_INPUT" ]] \
+     && ! grep -qi "log in" "$TMP_INPUT"; then
+    break
+  fi
+
+  case "$HTTP_CODE" in
+    404)
+      echo "error: 404 — day $DAY of $YEAR isn't unlocked yet (or doesn't exist)" >&2
+      exit 1 ;;
+    000)
+      echo "error: network failure fetching input" >&2
+      exit 1 ;;
+    *)
+      echo "download failed (HTTP $HTTP_CODE) — your session cookie is probably wrong or expired." >&2
+      prompt_cookie ;;
+  esac
+done
+
 mkdir -p "$DST"
 sed \
   -e "s|advent of code: day|advent of code: day${DAY_PADDED}|g" \
@@ -44,13 +95,7 @@ sed \
 chmod +x "$DST/main.js"
 echo "created $DST"
 
-INPUT_URL="https://adventofcode.com/$YEAR/day/$DAY/input"
-echo "fetching $INPUT_URL ..."
-curl -s --fail \
-  --cookie "session=$COOKIE" \
-  --user-agent "github.com/danschaffer/aoc by dan" \
-  "$INPUT_URL" -o "$DST/input.txt"
-
+mv "$TMP_INPUT" "$DST/input.txt"
 touch "$DST/sample.txt"
 
 LINES=$(wc -l < "$DST/input.txt" | tr -d ' ')
@@ -59,3 +104,9 @@ echo
 echo "next:"
 echo "  1. paste the puzzle's example into $DST/sample.txt"
 echo "  2. open $DST/main.js and start solving"
+
+if [[ "$COOKIE_CHANGED" == "1" ]]; then
+  echo
+  echo "cookie updated for this run only; to keep it, run:"
+  echo "  export COOKIE=<the cookie you pasted>"
+fi
